@@ -6,15 +6,16 @@ Ultra-lightweight infinite ores and fluids for Factorio 2.1 utilizing native C++
 
 ## Highlights & Features
 
-- **True 0 UPS Overhead**: Operates entirely during the prototype data loading phase (`data-final-fixes.lua`). No `on_tick`, `on_resource_depleted`, or `on_player_mined_entity` event loops exist in runtime.
+- **True 0 UPS Overhead**: Resources are made infinite during the prototype data loading phase (`data-final-fixes.lua`). No `on_tick`, `on_resource_depleted`, or `on_player_mined_entity` event loops exist in runtime; the only runtime hook is a one-time `on_chunk_generated` pass for the optional yield cap.
 - **Infinite Solid Ores**: Iron ore, copper ore, coal, stone, uranium, calcite, tungsten, scrap, and custom modded solid ores will never deplete.
 - **Infinite Fluids**: Crude oil, fluorine vents, sulfuric acid geysers, lithium brine, and modded fluids retain their yield without drying up.
 - **Space Age & DLC Geyser Preservation**: Native infinite fluids and geysers (such as Space Age sulfuric acid geysers and fluorine vents) retain their carefully balanced prototype yield baselines (`normal` / `minimum`) rather than being forcibly overwritten.
 - **Proportional Sprite Stage Feathering**: Solid ore prototypes calculate descending proportional thresholds (`math.floor(normal * ((N - i + 1) / N))`), ensuring Factorio's C++ rendering engine displays rich ore stages in patch centers while naturally feathering edges into lower visual stages without barren dirt tiles.
 - **Configurable Depletion Prevention**: By default, disables yield degradation completely (`infinite_depletion_amount = 0`), ensuring patches mine at constant speed forever.
 - **Configurable Normal Baselines**: Separate configurable normal richness baselines for solid ores (default 1,000) and fluids (default 300,000).
-- **Engine Balance Invariants**: Robust yield clamping ensures `normal >= minimum` at all times, preventing engine calculation clamping when minimum yield exceeds 100%.
+- **Engine Balance Invariants**: Whenever `normal` is changed, `minimum` is recalculated, and `minimum` is always clamped to `normal`.
 - **Customizable Minimum Yield**: Configure the yield percentage floor (1% to 100%, default 100%).
+- **Maximum Solid Ore Yield**: Infinite resources mine at `amount / normal` speed, so rich far-away ore tiles (tens of thousands of ore) would otherwise mine dozens of times faster. Newly generated solid ore tiles are capped (default 100%, `0` disables the cap) once per generated chunk; nothing runs per tick.
 - **Resource Blacklist**: Exclude specific resources by prototype name (comma or space separated).
 - **Multi-Surface Admin Restoration Command**: Target a local radius around the player (default 100 tiles), the active ground surface, a named surface, or sweep all planetary surfaces via `/refill-infinite-resources`, with camera-first remote view resolution, platform safety fallback, and headless explicit-parameter safeguards with stdout/RCON logging.
 - **Space Age & DLC Ready**: Seamlessly supports Factorio base game, Space Age, Quality, and Elevated Rails expansions.
@@ -42,6 +43,7 @@ You can adjust these settings in **Settings -> Mod settings -> Startup**:
 | **Infinite fluids** (`zcir-infinite-fluids`) | Boolean | `true` | `true` / `false` | Makes fluid resource patches infinite. |
 | **Prevent depletion** (`zcir-prevent-depletion`) | Boolean | `true` | `true` / `false` | Sets `infinite_depletion_amount = 0` so yield never drops. |
 | **Minimum yield (%)** (`zcir-minimum-yield`) | Integer | `100` | 1 - 100 | Minimum yield floor as a percentage of normal patch capacity (100% = baseline). |
+| **Maximum solid ore yield (%)** (`zcir-maximum-yield`) | Integer | `100` | 0 - 100,000 | Caps the yield of newly generated solid ore tiles (`0` = no cap). Never lower than the minimum yield. |
 | **Solid ore richness normal** (`zcir-solid-ore-normal`) | Integer | `1000` | 100 - 1,000,000 | Baseline richness for infinite solid ores. Dictates 100% yield amount. |
 | **Fluid richness normal** (`zcir-fluid-normal`) | Integer | `300000` | 1,000 - 10,000,000 | Baseline richness for infinite fluids. Dictates 100% yield amount. |
 | **Resource blacklist** (`zcir-resource-blacklist`) | String | `""` | - | Comma, semicolon, quote, or space-separated resource names to exclude (e.g. `uranium-ore`, `stone`). |
@@ -54,10 +56,10 @@ You can adjust these settings in **Settings -> Mod settings -> Startup**:
 
 ### `/refill-infinite-resources [<radius 1-1000> | surface | <surface_name> | all]`
 - **Permission**: Admin only (or single-player console / dedicated server RCON).
-- **Function**: Restores existing infinite resource entities whose amount has dropped below their normal or initial capacity. Ideal when adding this mod to an existing playthrough where patches have already degraded.
+- **Function**: Restores existing infinite resource entities whose amount has dropped below their normal or initial capacity, and applies the maximum solid ore yield cap to already generated areas. Ideal when adding this mod to an existing playthrough where patches have already degraded.
 - **Parameters**:
   - *(no argument)*: For players, defaults to a 100-tile radius around the player (or camera position if looking through Remote View at the same ground surface). In headless/dedicated server console (where no player character exists), explicit parameters are required to prevent unintended surface-wide operations.
-  - `<radius>` (e.g. `/refill-infinite-resources 50`): Sweeps within the specified tile radius (1 to 1000 tiles) around the player's position (camera coordinates if in Remote View on the surface, otherwise physical body position).
+  - `<radius>` (e.g. `/refill-infinite-resources 50`, decimals allowed): Sweeps within the specified tile radius (1 to 1000 tiles) around the player's position (camera coordinates if in Remote View on the surface, otherwise physical body position).
   - `surface`: Sweeps the caller's entire current ground surface. If the player is in remote view looking at a space platform, it automatically falls back to the player's physical ground surface.
   - `<surface_name>` (e.g. `/refill-infinite-resources vulcanus`): Sweeps the specified ground surface.
   - `all`: Sweeps all planetary/ground surfaces across the entire game (safely excludes space platforms), sorted deterministically.

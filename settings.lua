@@ -48,6 +48,15 @@ data:extend({
     order = "f"
   },
   {
+    type = "int-setting",
+    name = "zcir-maximum-yield",
+    setting_type = "startup",
+    default_value = 100,
+    minimum_value = 0,
+    maximum_value = 100000,
+    order = "d2"
+  },
+  {
     type = "string-setting",
     name = "zcir-resource-blacklist",
     setting_type = "startup",

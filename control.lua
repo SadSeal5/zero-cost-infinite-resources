@@ -1,3 +1,63 @@
+local startup = settings.startup
+local enable_solid = startup["zcir-infinite-solid-ores"].value
+local enable_fluids = startup["zcir-infinite-fluids"].value
+local min_yield_percent = math.min(100, math.max(1, startup["zcir-minimum-yield"].value))
+-- 0 disables the cap; otherwise it can never sit below the minimum yield.
+local max_yield_percent = startup["zcir-maximum-yield"] and startup["zcir-maximum-yield"].value or 0
+if max_yield_percent > 0 then
+  max_yield_percent = math.max(max_yield_percent, min_yield_percent)
+end
+
+local blacklist = {}
+do
+  local blacklist_str = startup["zcir-resource-blacklist"] and startup["zcir-resource-blacklist"].value or ""
+  for entry in string.gmatch(blacklist_str, "([^,%s;'\"\\]+)") do
+    blacklist[string.lower(entry)] = true
+  end
+end
+
+local function is_fluid_resource(prototype)
+  if prototype.resource_category == "basic-fluid" then
+    return true
+  end
+  local mineable = prototype.mineable_properties
+  if mineable and mineable.products then
+    for _, prod in pairs(mineable.products) do
+      if prod.type == "fluid" then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- Returns the amount cap for a solid infinite resource, or nil when uncapped.
+local function get_solid_cap(prototype)
+  if max_yield_percent <= 0 then
+    return nil
+  end
+  local normal = prototype.normal_resource_amount or 1000
+  return math.max(1, math.floor(normal * (max_yield_percent / 100)))
+end
+
+-- Clamps map-generated solid ore amounts so yield (amount / normal) cannot
+-- exceed the configured maximum.
+local function cap_entity(entity, cap)
+  if entity.amount > cap then
+    entity.amount = cap
+  end
+  if entity.initial_amount and entity.initial_amount > cap then
+    entity.initial_amount = cap
+  end
+end
+
+local function is_managed_solid(entity)
+  local prototype = entity.prototype
+  return prototype.infinite_resource
+    and not blacklist[string.lower(entity.name)]
+    and not is_fluid_resource(prototype)
+end
+
 local function print_help(player)
   local help_msg = "Usage: /refill-infinite-resources [<radius 1-1000> | surface | <surface_name> | all] (Console/Headless requires explicit parameters)"
   if player then
@@ -58,7 +118,7 @@ local function refill_resources(command)
       end
       radius = 100
       table.insert(surfaces_to_scan, target_surface)
-      scope_str = string.format("radius %d on %s", radius, target_surface.name)
+      scope_str = string.format("radius %g on %s", radius, target_surface.name)
     else
       print_help(nil)
       return
@@ -66,7 +126,7 @@ local function refill_resources(command)
   else
     local num = tonumber(param)
     if num then
-      if num > 0 and num <= 1000 and num == num and num ~= math.huge then
+      if num >= 1 and num <= 1000 then
         if not player then
           local err_msg = "[Zero-Cost Infinite Resources] Error: Radius argument requires an in-game player."
           print(err_msg)
@@ -81,7 +141,7 @@ local function refill_resources(command)
         end
         radius = num
         table.insert(surfaces_to_scan, target_surface)
-        scope_str = string.format("radius %d on %s", radius, target_surface.name)
+        scope_str = string.format("radius %g on %s", radius, target_surface.name)
       else
         print_help(player)
         return
@@ -148,37 +208,29 @@ local function refill_resources(command)
     filter.radius = radius
   end
 
-  local blacklist_str = settings.startup["zcir-resource-blacklist"] and settings.startup["zcir-resource-blacklist"].value or ""
-  local blacklist = {}
-  for entry in string.gmatch(blacklist_str, "([^,%s;'\"\\]+)") do
-    blacklist[string.lower(entry)] = true
-  end
-  local enable_solid = settings.startup["zcir-infinite-solid-ores"].value
-  local enable_fluids = settings.startup["zcir-infinite-fluids"].value
-
   local refilled_count = 0
+  local capped_count = 0
   for _, surface in ipairs(surfaces_to_scan) do
     local resources = surface.find_entities_filtered(filter)
     for _, entity in pairs(resources) do
       if entity.valid and entity.prototype.infinite_resource and not blacklist[string.lower(entity.name)] then
-        local is_fluid = (entity.prototype.resource_category == "basic-fluid")
-        if not is_fluid and entity.prototype.mineable_properties and entity.prototype.mineable_properties.products then
-          for _, prod in pairs(entity.prototype.mineable_properties.products) do
-            if prod.type == "fluid" then
-              is_fluid = true
-              break
-            end
-          end
-        end
-
+        local is_fluid = is_fluid_resource(entity.prototype)
         if (is_fluid and enable_fluids) or (not is_fluid and enable_solid) then
           local normal = entity.prototype.normal_resource_amount or 1000
-          local target = math.max(entity.amount or 0, entity.initial_amount or 0, normal)
+          local target = math.max(entity.amount, entity.initial_amount or 0, normal)
+          local cap = not is_fluid and get_solid_cap(entity.prototype) or nil
+          if cap and target > cap then
+            target = cap
+          end
+          -- target >= amount unless the cap lowered it.
           if entity.amount < target then
             entity.amount = target
             refilled_count = refilled_count + 1
+          elseif entity.amount > target then
+            entity.amount = target
+            capped_count = capped_count + 1
           end
-          if not entity.initial_amount or entity.initial_amount < target then
+          if entity.initial_amount ~= target then
             entity.initial_amount = target
           end
         end
@@ -186,11 +238,11 @@ local function refill_resources(command)
     end
   end
 
-  local audit_msg = string.format("[Zero-Cost Infinite Resources] %s executed /refill-infinite-resources (scope: '%s', refilled: %d entities).", caller_name, scope_str, refilled_count)
+  local audit_msg = string.format("[Zero-Cost Infinite Resources] %s executed /refill-infinite-resources (scope: '%s', refilled: %d, capped: %d entities).", caller_name, scope_str, refilled_count, capped_count)
   log(audit_msg)
 
   if player then
-    player.print({"command-message.refill-success", tostring(refilled_count), scope_str})
+    player.print({"command-message.refill-success", tostring(refilled_count), scope_str, tostring(capped_count)})
   else
     print(audit_msg)
     if rcon then
@@ -205,12 +257,28 @@ commands.add_command(
   refill_resources
 )
 
+-- Only registered when a cap is active: runs once per generated chunk, never per tick.
+if enable_solid and max_yield_percent > 0 then
+  script.on_event(defines.events.on_chunk_generated, function(event)
+    local surface = event.surface
+    if not (surface and surface.valid) or surface.platform then
+      return
+    end
+    local resources = surface.find_entities_filtered({area = event.area, type = "resource"})
+    for _, entity in pairs(resources) do
+      if entity.valid and is_managed_solid(entity) then
+        cap_entity(entity, get_solid_cap(entity.prototype))
+      end
+    end
+  end)
+end
+
 script.on_init(function()
   log("[Zero-Cost Infinite Resources] Initialized. Operating with 0 UPS runtime overhead.")
 end)
 
 script.on_configuration_changed(function(data)
-  if data.mod_changes and data.mod_changes["zero-cost-infinite-resources"] then
+  if data.mod_startup_settings_changed or (data.mod_changes and data.mod_changes["zero-cost-infinite-resources"]) then
     log("[Zero-Cost Infinite Resources] Configuration updated. Operating with 0 UPS runtime overhead.")
     game.print("[Zero-Cost Infinite Resources] Mod active. If upgrading an existing save, run '/refill-infinite-resources' to replenish legacy outposts.")
   end
