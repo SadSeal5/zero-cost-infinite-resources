@@ -6,7 +6,7 @@ Ultra-lightweight infinite ores and fluids for Factorio 2.1 utilizing native C++
 
 ## Highlights & Features
 
-- **True 0 UPS Overhead**: Resources are made infinite during the prototype data loading phase (`data-final-fixes.lua`). No `on_tick`, `on_resource_depleted`, or `on_player_mined_entity` event loops exist in runtime; the only runtime hook is a one-time `on_chunk_generated` pass for the optional yield cap.
+- **True 0 UPS Overhead**: Resources are made infinite during the prototype data loading phase (`data-final-fixes.lua`). No `on_tick`, `on_resource_depleted`, or `on_player_mined_entity` event loops exist in runtime; the only runtime hooks are a one-time `on_chunk_generated` pass for the optional yield cap and a temporary `on_tick` handler that exists only while a `/refill-infinite-resources` scan is running.
 - **Infinite Solid Ores**: Iron ore, copper ore, coal, stone, uranium, calcite, tungsten, scrap, and custom modded solid ores will never deplete.
 - **Infinite Fluids**: Crude oil, fluorine vents, sulfuric acid geysers, lithium brine, and modded fluids retain their yield without drying up.
 - **Space Age & DLC Geyser Preservation**: Native infinite fluids and geysers (such as Space Age sulfuric acid geysers and fluorine vents) retain their carefully balanced prototype yield baselines (`normal` / `minimum`) rather than being forcibly overwritten.
@@ -54,7 +54,7 @@ You can adjust these settings in **Settings -> Mod settings -> Startup**:
 
 ## Console Commands
 
-### `/refill-infinite-resources [<radius 1-1000> | surface | <surface_name> | all]`
+### `/refill-infinite-resources [<radius 1-1000> | surface [<surface_name>] | <surface_name> | all]`
 - **Permission**: Admin only (or single-player console / dedicated server RCON).
 - **Function**: Restores existing infinite resource entities whose amount has dropped below their normal or initial capacity, and applies the maximum solid ore yield cap to already generated areas. Ideal when adding this mod to an existing playthrough where patches have already degraded.
 - **Parameters**:
@@ -62,8 +62,10 @@ You can adjust these settings in **Settings -> Mod settings -> Startup**:
   - `<radius>` (e.g. `/refill-infinite-resources 50`, decimals allowed): Sweeps within the specified tile radius (1 to 1000 tiles) around the player's position (camera coordinates if in Remote View on the surface, otherwise physical body position).
   - `surface`: Sweeps the caller's entire current ground surface. If the player is in remote view looking at a space platform, it automatically falls back to the player's physical ground surface.
   - `<surface_name>` (e.g. `/refill-infinite-resources vulcanus`): Sweeps the specified ground surface.
+  - `surface <surface_name>` (e.g. `/refill-infinite-resources surface all`): Same as above, but always treats the argument as a surface name, so surfaces named `all`, `surface` or a number can be targeted too.
   - `all`: Sweeps all planetary/ground surfaces across the entire game (safely excludes space platforms), sorted deterministically.
 - **Camera-First Remote View Resolution & Platform Safety**: When a player is using Remote View (`defines.controllers.remote`) on the active ground surface, radius targeting centers directly on the remote camera view. If remote viewing a space platform, it safely falls back to the player's physical ground surface coordinates.
+- **Background Scanning**: Scans are split into map chunks and processed with a fixed per-tick budget (64 chunks or 20,000 resource entities), so `all` on a huge megabase no longer freezes the game. Small scans (such as the default 100-tile radius) still finish instantly. A temporary `on_tick` handler exists only while a scan is running, and an unfinished scan resumes after a save/load. Background results from the server console go to stdout and the log (RCON only receives the "started" message).
 - **Headless Safeguards & Dedicated Server Support**: Running `/refill-infinite-resources` without parameters from headless or RCON prompts for an explicit argument rather than silently triggering large sweeps. Audit messages and execution summaries print cleanly to stdout, RCON, and Factorio log files (`factorio-current.log`).
 
 ---
